@@ -10,6 +10,13 @@ import os
 import sys
 import json
 import shutil
+
+#> one thread per process when running in parallel (before numpy)
+if '--nproc' in sys.argv:
+    os.environ['OMP_NUM_THREADS']      = '1'
+    os.environ['MKL_NUM_THREADS']      = '1'
+    os.environ['OPENBLAS_NUM_THREADS'] = '1'
+
 import numpy as np
 import pandas as pd
 from datetime import datetime
@@ -27,14 +34,18 @@ import params
 ================================== """
 
 #> returns defaults when incrementing certain params
-def default(profile, param):
+def default(profile, param, **kwargs):
+    
+    #>>># SETTING DEFAULTS #<<<#
     
     #> declarations
     mult, ex = [], False
+    shape = None
     
     #> setting galProfiles param
     if profile in ['mult']:
         mult.append(param[0])
+        if len(param) > 2: shape = param[2]
         param = param[1]
     elif profile in ['ex']: ex = True
         
@@ -56,8 +67,35 @@ def default(profile, param):
     
     #> setting values of 'other' parameters 
     #  i.e., prof=m, param=[1,theta], then m1_norm=0.1
-    if profile in ['mult', 'ex'] and param in ['theta']:
-        paramRanges[profile][0]['norm']['init'] = 0.01
+    if profile in ['mult', 'ex'] and param in ['theta']: # setting norm to max value
+        paramRanges[profile][0]['norm']['init'] = 0.05
+        
+    
+    #>>># CHANGING RANGES #<<<#
+    
+    #> offset / radius
+    if param in ['x0', 'y0']: # only from the center outwards
+        import cosmology      # max = 0.5 kpc 
+        paramRanges[profile][0][param]['min'] = 0.0
+        paramRanges[profile][0][param]['max'] = cosmology.kpc_to_arcsec(0.5, paramRanges['zl']) # arcsec
+        
+    #> boxy / disky
+    if profile in ['mult'] and mult[0] == 4 and param in ['norm']:
+        if shape is None: error.phrase('Shape not passed for m=4. Need shape=boxy or =disky!')
+        if shape == 'boxy': 
+            paramRanges[profile][0][param]['min'] =  0.0
+            paramRanges[profile][0][param]['max'] = -0.05
+        if shape == 'disky':
+            paramRanges[profile][0][param]['min'] = 0.0
+            paramRanges[profile][0][param]['max'] = 0.05
+    
+    #> external shear
+    if profile in ['ex'] and param in ['theta']:
+        paramRanges[profile][0]['theta']['min'] = 0.0
+        paramRanges[profile][0]['theta']['max'] = 90.0 
+    if profile in ['ex'] and param in ['norm']:
+        paramRanges[profile][0]['norm']['min']  = 0.0
+        paramRanges[profile][0]['norm']['max']  = 0.1
 
     return paramRanges, pdict
 
@@ -67,7 +105,8 @@ def default(profile, param):
 
 #> folder of an incremented param (e.g., nfw_axisrat, mult_m1_norm)
 def param_folder(profile, param):
-    if profile in ['mult']: return f'{profile}_m{param[0]}_{param[1]}'
+    if profile in ['mult'] and 4 not in param: return f'{profile}_m{param[0]}_{param[1]}'
+    if profile in ['mult'] and 4 in param:     return f'{profile}_m{param[0]}_{param[1]}_{param[2]}'
     return f'{profile}_{param}'
 
 
@@ -168,12 +207,41 @@ def write_redraws(outFolder, rows):
 """ #> INCREMENT =====================
 ================================== """
 
+#> runs one bin of one param, returns its redraws row
+def inc_bin(prof, param, i, p, outFolder, kwargs):
+    
+    #> declarations
+    seed     = kwargs.get('seed', 42)                  # base seed (bin i uses seed + i)
+    saveDict = generate.getSaveDict(save_all=True)     # saving everything
+    folder   = param_folder(prof, param)               # ./data/<outFolder>/<profile_param>/
+    
+    #> setting paramRanges
+    paramRanges, _ = default(prof, param)
+    
+    #> changing 'both' to nfw (hern should have 'p01' in shared values)
+    key = 'nfw' if prof in ['both'] else prof
+    if prof in ['mult'] and isinstance(param, list): param = param[1]
+    
+    #> changing value
+    paramRanges[key][0][param]['init'] = float(p)
+    
+    #> lensing!
+    out = generate.gen(paramRanges=paramRanges,
+                       **(kwargs | {'seed': seed + i})) # changing seed per bin
+    
+    #> saving: ./data/<outFolder>/<profile_param>/<time>_<bin>/
+    generate.save(out, folder=f'{outFolder}/{folder}', suffix=bin_suffix(i, p), paramRanges=paramRanges, saveDict=saveDict)
+    
+    return redraw_row(folder, i, p, out['redraws'])
+
+
 #> main increment function
 def inc(incParams, bins, fit=False, **kwargs):
     
     #> unpacking kwargs
     if fit: numGals = kwargs.get('numGals', 1000)      # numGals when fit=True
     else:   numGals = 1
+    nproc = kwargs.pop('nproc', 1)                     # number of processes (1 = serial)
     
     #> run folder inside ./data/
     outFolder = kwargs.pop('outFolder', '+unsorted')
@@ -183,52 +251,65 @@ def inc(incParams, bins, fit=False, **kwargs):
     kwargs |= {'priors':  kwargs.get('priors', False), # default, no priors
                'numGals': numGals,                     # numGals per bin (=1 for fit=False)
                }
-    seed = kwargs.get('seed', 42)                      # base seed (bin i uses seed + i)
-    saveDict = generate.getSaveDict(save_all=True)     # saving everything
     
     #> saving run info
     write_run_info(outFolder, incParams, bins, kwargs)
     
-    #> interating through profiles
-    rows = [] # redraws per bin
+    #> jobs (one per bin per param)
+    jobs = []
     for prof in incParams:
-        
-        #> iterating through profile parameters
         for param in incParams[prof]:
-            
-            #> param folder: ./data/<outFolder>/<profile_param>/
-            folder   = param_folder(prof, param)
-            paramDir = f'{outFolder}/{folder}'
+            _, pdict = default(prof, param)
+            points   = np.linspace(pdict['min'], pdict['max'], bins)
+            jobs    += [(prof, param, i, float(p)) for i, p in enumerate(points)]
+    
+    #> redraws per bin (job order)
+    rows = [None] * len(jobs)
+    
+    
+    #>>># SERIAL #<<<#
+    
+    if nproc == 1:
+        for j, (prof, param, i, p) in enumerate(jobs):
             
             #> print statements
-            print()
-            error.highlight(f'Working on: {paramDir}')
+            if i == 0:
+                print()
+                error.highlight(f'Working on: {outFolder}/{param_folder(prof, param)}')
             
-            #> setting paramRanges & binning
-            paramRanges, pdict = default(prof, param)
-            points = np.linspace(pdict['min'], pdict['max'], bins)
+            #> lensing + saving
+            rows[j] = inc_bin(prof, param, i, p, outFolder, kwargs)
             
-            #> changing 'both' to nfw (hern should have 'p01' in shared values)
-            key = 'nfw' if prof in ['both'] else prof
-            if prof in ['mult'] and isinstance(param, list): param = param[1]
+            #> redraws: ./data/<outFolder>/redraws.csv
+            write_redraws(outFolder, rows[:j+1])
+        
+        return
+    
+    
+    #>>># PARALLEL #<<<#
+    
+    #> imports
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    
+    #> print statements
+    print()
+    error.highlight(f'Running {len(jobs)} bins on {nproc} processes')
+    
+    #> running bins in parallel
+    with ProcessPoolExecutor(max_workers=nproc) as pool:
+        
+        #> submitting (future --> job index)
+        futs = {pool.submit(inc_bin, prof, param, i, p, outFolder, kwargs): j
+                for j, (prof, param, i, p) in enumerate(jobs)}
+        
+        #> collecting as they finish
+        for n, fut in enumerate(as_completed(futs)):
+            rows[futs[fut]] = fut.result()
             
-            #> iterating through each point
-            for i, p in enumerate(points):
-
-                #> changing value
-                paramRanges[key][0][param]['init'] = float(p)
-            
-                #> lensing!
-                out = generate.gen(paramRanges=paramRanges,
-                                   **(kwargs | {'seed': seed + i})) # changing seed per bin
-                
-                #> saving: ./data/<outFolder>/<profile_param>/<time>_<bin>/
-                generate.save(out, folder=paramDir, suffix=bin_suffix(i, p), paramRanges=paramRanges, saveDict=saveDict)
-                
-                #> redraws: ./data/<outFolder>/redraws.csv
-                rows.append(redraw_row(folder, i, p, out['redraws']))
-                write_redraws(outFolder, rows)
-                
+            #> redraws: ./data/<outFolder>/redraws.csv (job order)
+            write_redraws(outFolder, [r for r in rows if r is not None])
+            print(f'> {n+1}/{len(jobs)} bins done')
+    
     return
 
 
@@ -241,20 +322,24 @@ if __name__ == '__main__':
     #> name
     print('> '+os.path.basename(__file__))
     
+    #> number of processes (spyder: serial; terminal: python increment.py --nproc 8)
+    nproc = int(sys.argv[sys.argv.index('--nproc') + 1]) if '--nproc' in sys.argv else 1
+    
     #> outfolder (./data/<outFolder>/)
-    outFolder = '../../arrival_order/data/increment'
+    outFolder = '../../arrival_order/data/increment_2'
     
     #> declarations
     bins = 19
     numSource = 100000
-    redshifts = (0.5, 1.0)
+    redshifts = (0.5, 2.0)
     incParams = {'nfw':  ['axisrat', 'theta', 'x0', 'y0'], 
                  'hern': ['axisrat'], 
                  'both': ['axisrat'],
                  'mult': [[1,  'norm'],
                           [1, 'theta'], 
                           [3,  'norm'], 
-                          [4,  'norm']], 
+                          [4,  'norm', 'boxy'],
+                          [4,  'norm', 'disky']], 
                  'ex':   ['norm', 'theta']}
     
     #> kwargs
@@ -273,7 +358,8 @@ if __name__ == '__main__':
               'kappa_gamma': True,
               'ER_slope': True,
               'caus_area': True,
-              'config': True}
+              'config': True,
+              'nproc': nproc}
     
     #> incrementing
     inc(incParams, bins, **kwargs)
