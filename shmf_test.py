@@ -103,6 +103,7 @@ def inc(ssmin, ssmax, bins, numReal, **kwargs):
     
     #> bin points 
     points = np.linspace(ssmin, ssmax, bins)
+    print(points)
     
     #> subhalo mass fractions
     shmf = np.zeros((bins, numReal))
@@ -176,18 +177,16 @@ if __name__ == '__main__':
     print('> '+os.path.basename(__file__))
     
     #> declarations
-    ssmin   = 0.0      # sigma_sub min
+    ssmin   = 0.3      # sigma_sub min
     ssmax   = 0.5      # sigma_sub max
-    bins    = 2        # number of bins
-    numReal = 10      # number of realizations per bin
+    bins    = 3        # number of bins
+    numReal = 100      # number of realizations per bin
     nph     = 50
     
     #> number of processes (spyder: serial; terminal: python shmf_test.py --nproc 8)
     nproc = int(sys.argv[sys.argv.index('--nproc') + 1]) if '--nproc' in sys.argv else 1
     
-    #> running
-    for i in [50, 100, 250]:
-        points, shmf, shmf_std = inc(ssmin, ssmax, bins, numReal, nproc=nproc, nph=i)
+    points, shmf, shmf_std = inc(ssmin, ssmax, bins, numReal, nproc=nproc, nph=nph)
     
     save(points, shmf, shmf_std, numReal)
     
