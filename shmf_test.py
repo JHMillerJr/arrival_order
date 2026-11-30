@@ -177,9 +177,9 @@ if __name__ == '__main__':
     print('> '+os.path.basename(__file__))
     
     #> declarations
-    ssmin   = 0.3      # sigma_sub min
+    ssmin   = 0.0      # sigma_sub min
     ssmax   = 0.5      # sigma_sub max
-    bins    = 3        # number of bins
+    bins    = 19        # number of bins
     numReal = 1000      # number of realizations per bin
     nph     = 50
     
