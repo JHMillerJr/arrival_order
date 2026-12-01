@@ -21,7 +21,7 @@ import generate
 import modules.parse as parse
 
 #> declarations
-outFolder = '../../arrival_order/data/increment' # increment data
+outFolder = '../../arrival_order/data/increment_2' # increment data
 
 
 """ #> PARAMS ========================
@@ -55,7 +55,18 @@ def labels(folder):
     
     #> symbol + profile subscript
     prof, param = folder.split('_')[0], folder.split('_')[-1]
-    symbols = MULT if prof in ['mult'] else SYMBOLS
+    print(folder)
+    print(prof, param)
+    if prof in ['mult'] and param not in ['boxy', 'disky']: symbols = MULT
+    elif prof in ['mult'] and param in ['boxy', 'disky']: 
+        if param in ['boxy']:
+            param = 'norm'
+            return f'${MULT[param] % subscript(folder)}^-$'
+        if param in ['disky']:
+            param = 'norm'
+            return f'${MULT[param] % subscript(folder)}^+$'
+    else: symbols = SYMBOLS
+
     return f'${symbols[param] % subscript(folder)}$'
 
 #> profile subscript of a param folder (e.g., nfw_theta --> \bullet, mult_m3_norm --> 3)
@@ -242,8 +253,8 @@ def order_match(run, folder, b_data):
     ax.legend(fontsize=12)
     
     #> plotting, saving, etc.
-    plot.finish(fig, outFile=f'{folder}_mismatch', 
-                loc=f'../arrival_order/figures/mismatch/{folder}/')
+    # plot.finish(fig, outFile=f'{folder}_mismatch', 
+    #            loc=f'../arrival_order/figures/mismatch/{folder}/')
     
     return
 
@@ -271,12 +282,12 @@ def order_match_all(run, data):
         ax.plot(x, y, marker='o', ms=4, c=plt.cm.tab20(i), label=labels(folder)) # tab20: no repeated colors
     
     #> limits, legend
-    ax.set_ylim(-1, 15)
+    ax.set_ylim(-0.5, 10)
     plot.ticks(ax, xnum=6, ynum=6, method='max')
-    ax.legend(ncols=3, fontsize=12)
+    ax.legend(ncols=5, fontsize=11.8)
     
     #> plotting, saving, etc.
-    plot.finish(fig, outFile='increment_mismatch', loc='../arrival_order/figures/mismatch/')
+    plot.finish(fig, outFile='increment_mismatch_2', loc='../arrival_order/figures/mismatch/')
     
     return
 
@@ -311,8 +322,8 @@ def order_match_sources(run, folder, b_data):
         ax.scatter([], [], c='0.8', label='m')
         ax.scatter([], [], c='r', label='mm')
         ax.legend(fontsize=12)
-        plot.finish(fig, outFile=f'{folder}_srcs_bin{str(i).zfill(2)}_{val:.4g}', 
-                         loc=f'../arrival_order/figures/mismatch/')
+        #plot.finish(fig, outFile=f'{folder}_srcs_bin{str(i).zfill(2)}_{val:.4g}', 
+        #                 loc=f'../arrival_order/figures/mismatch/')
     
     return
 
@@ -391,13 +402,10 @@ def fsq2D(run, folder, b_data):
         #> 
         ax.scatter(t23, dt23, alpha=0.01, c='0.2')
         
-        plot.finish(fig, outFile=f'{folder}_dt23_bin{str(i).zfill(2)}_{val:.4g}', 
-                         loc=f'../arrival_order/figures/mismatch/{folder}/')
+        #plot.finish(fig, outFile=f'{folder}_dt23_bin{str(i).zfill(2)}_{val:.4g}', 
+        #                 loc=f'../arrival_order/figures/mismatch/{folder}/')
     
     return
-
-
-
 
 
 """ #> MAIN ==========================
@@ -410,20 +418,20 @@ if __name__ == '__main__':
     print('> '+os.path.basename(__file__))
 
     #> loading
-    run, data = read(outFolder=outFolder, folders=['nfw_x0'])
+    run, data = read(outFolder=outFolder)#, folders=['mult_m4_norm_boxy'])
 
     #> iterating thru folders (i.e., incParams)
     for folder, b_data in data.items():
         
         # order_match(run, folder, b_data)            # num mismatch v param val
-        order_match_sources(run, folder, b_data)  # match v mismatch sources
+        # order_match_sources(run, folder, b_data)  # match v mismatch sources
         # fsq2D(run, folder, b_data)
         # src_prox(run, folder, b_data)
         # print(np.mean(b_data[7]['ER']))
         pass
 
     #> every param together
-    # order_match_all(run, data)
+    order_match_all(run, data)
 
     # end
 # thank
