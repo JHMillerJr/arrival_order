@@ -15,6 +15,19 @@ import matplotlib.pyplot as plt
 import plot
 from modules.units import u; u=u()
 
+#> keys
+global keys
+LABELS = {'t12':     r'$\mathbf{\theta_{12}}$', 
+          't23':     r'$\mathbf{\theta_{23}}$', 
+          't34':     r'$\mathbf{\theta_{34}}$',
+          'd2/d1':   r'$\mathbf{d_2/d_1}$', 
+          'd3/d1':   r'$\mathbf{d_3/d_1}$', 
+          'd4/d1':   r'$\mathbf{d_4/d_1}$',
+          'dt23':    r'$\Delta\theta_{23}$', 
+          'dt1':     r'$\mathbf{\Delta\theta_{1}=\theta_{12}-\theta_{34}}$', 
+          'dt2_t12': r'$\mathbf{\Delta\theta_{2}^{12}=\theta_{12}-2\theta_{23}}$',
+          'dt2_t34': r'$\mathbf{\Delta\theta_{2}^{34}=\theta_{34}-2\theta_{23}}$'}
+
 
 """ #> LOADING DATA ==================
 ================================== """
@@ -117,11 +130,122 @@ def applyMasks(df):
 
     return df
 
-""" #> ANALYZING MOCKS ===============
+""" #> ANALYZING  ====================
 ================================== """
 
 #> returns the lensing observables of mock mismatches
-def mock_mmObs(mockFile):
+def measure_mock_mmObs(mockFile, **kwargs):
+    
+    #> loading data
+    df, data = load_data(mockFile, keys=['order_match'])
+    
+    #> getting & applying critera
+    df = applyMasks(df)
+    
+    #> unpacking kwargs
+    keys = kwargs.get('keys', list(LABELS.keys()))
+    
+    #> mismatch rate
+    plot_mm_rate(df, keys, bins=20, outFile='./figures/mm_rate.png')
+    
+    #> declarations
+    mm_mask = df['order_match'] == 0.0
+    
+    #> getting stats of matches and mismatches
+    dfm  = df.loc[~mm_mask, keys].describe().T
+    dfmm = df.loc[mm_mask, keys].describe().T
+    
+    print(dfm)
+    
+    print(dfmm)
+    
+    return dfm, dfmm
+
+
+""" #> MISMATCH RATE =================
+================================== """
+
+#> mismatch fraction in bins of one key
+def mm_rate(df, key, **kwargs):
+    
+    #> unpacking kwargs
+    bins = kwargs.get('bins', 10)   # number of bins
+    
+    #> declarations
+    mm_mask = (df['order_match'] == 0.0)
+    
+    #> equal-count bins
+    edges = np.quantile(df[key], np.linspace(0, 1, bins+1))
+    edges = np.unique(edges)
+    idx   = pd.cut(df[key], edges, include_lowest=True)
+    
+    #> counts per bin
+    num    = mm_mask.groupby(idx, observed=False).size()
+    num_mm = mm_mask.groupby(idx, observed=False).sum()
+    
+    #> mismatch fraction
+    frac = num_mm / num
+    err  = np.sqrt(frac*(1 - frac) / num) # binomial error
+    
+    #> bin centers
+    center = df[key].groupby(idx, observed=False).median()
+    
+    #> collecting
+    rate = pd.DataFrame({'center': center.to_numpy(),
+                         'num':    num.to_numpy(),
+                         'num_mm': num_mm.to_numpy(),
+                         'frac':   frac.to_numpy(),
+                         'err':    err.to_numpy()})
+    
+    return rate
+
+#> mismatch fraction vs each key
+def plot_mm_rate(df, keys, **kwargs):
+    
+    #> unpacking kwargs
+    bins    = kwargs.get('bins', 10)        # number of bins
+    ncols   = kwargs.get('ncols', 3)        # panels per row
+    outFile = kwargs.get('outFile', None)   # saved figure name
+    
+    #> declarations
+    f_all = (df['order_match'] == 0.0).mean()
+    nrows = int(np.ceil(len(keys) / ncols))
+    
+    #> initializing plot
+    fig, axes = plt.subplots(nrows, ncols, figsize=(5*ncols, 4*nrows), squeeze=False)
+    
+    #> plotting
+    for i, ax in enumerate(axes.flat):
+        
+        #> empty panels
+        if i >= len(keys): ax.axis('off'); continue
+        
+        #> mismatch fraction
+        rate = mm_rate(df, keys[i], bins=bins)
+        
+        #> plotting
+        ax.errorbar(rate['center'], 100*rate['frac'], yerr=100*rate['err'], fmt='o-', c='k', capsize=3)
+        ax.axhline(100*f_all, c='r', ls=':')
+        
+        #> labels
+        ax.set_xlabel(LABELS[keys[i]])
+        if i % ncols == 0: ax.set_ylabel(r'$f_{\rm mm}$ [%]')
+        ax.grid(ls=':', alpha=0.5)
+    
+    #> saving
+    plt.tight_layout()
+    if outFile is not None: plt.savefig(outFile, bbox_inches='tight', dpi=200)
+    plt.show()
+    plt.close()
+    
+    return
+
+
+""" #> PLOT ==========================
+================================== """
+
+#> plots the mismatches
+def plot_mm(mockFile, key1, key2, **kwargs):
     
     #> loading data
     df, data = load_data(mockFile, keys=['order_match'])
@@ -130,14 +254,16 @@ def mock_mmObs(mockFile):
     df = applyMasks(df)
     
     #> declarations
-    key1 = 'dt2_t12'
-    key2 = 'dt2_t34'
-    
+    mm_mask = df['order_match'] == 0.0
+
     #> initializing plot
     fig, ax = plt.subplots(1,1, figsize=(6,6))
-    plot.styleAx(ax, xlabel=key1, ylabel=key2)
+    plot.styleAx(ax, xlabel=LABELS[key1], ylabel=LABELS[key2])
     
+    ax.scatter(df[~mm_mask][key1], df[~mm_mask][key2], c='k', s=10, marker='.', alpha=0.01)
+    ax.scatter(df[mm_mask][key1], df[mm_mask][key2], c='r', s=10, alpha=1.0)
     
+    # ax.set_ylim(-5, 1)
     
     return
 
@@ -153,11 +279,17 @@ if __name__ == '__main__':
     
     #> files
     dataDir = '../arrival_order/data/increment_q0.7/'
-    name    = 'both_axisrat/26112916583202_bin08_0.7'
+    name    = 'nfw_x0/26112916513704_bin18_0.08105'
+    #name    = 'nfw_y0/26112916542709_bin18_0.08105'
     mockFile = dataDir + name
     
     #> measuring lens obs of mock mm
-    mock_mmObs(mockFile)
+    measure_mock_mmObs(mockFile)
+    
+    #> plotting
+    key1 = 'dt2_t12'
+    key2 = 'dt2_t34'
+    # plot_mm(mockFile, key1, key2)
     
     # end
 # thank
