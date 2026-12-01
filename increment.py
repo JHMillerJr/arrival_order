@@ -63,7 +63,13 @@ def default(profile, param, **kwargs):
         paramRanges['hern'][0]['axisrat']['init'] = paramRanges['nfw'][0]['axisrat']['init']
         
     #> getting the parameter dictionary
-    pdict = paramRanges[profile][0][param]
+    if profile in ['zs']: 
+        pdict = {'init': paramRanges[profile],
+                 'min' : param[0],
+                 'max' : param[1],
+                 'fit' : False}
+    else: # if not redshift
+        pdict = paramRanges[profile][0][param]
     
     #> setting values of 'other' parameters 
     #  i.e., prof=m, param=[1,theta], then m1_norm=0.1
@@ -100,6 +106,21 @@ def default(profile, param, **kwargs):
     return paramRanges, pdict
 
 
+#> source redshifts spaced linearly in einstein radius
+def zs_points(paramRanges, pdict, bins, **kwargs):
+    
+    #> imports
+    import cosmology
+    
+    #> base galaxy
+    bprof = params.bprofiles(1, ranges=paramRanges)[0]
+    
+    #> zs points + their einstein radii
+    points, ER_points = cosmology.linear_ER_bins(bprof, pdict['min'], pdict['max'], bins, **kwargs)
+    
+    return points, ER_points
+
+
 """ #> FOLDERS =======================
 ================================== """
 
@@ -107,6 +128,7 @@ def default(profile, param, **kwargs):
 def param_folder(profile, param):
     if profile in ['mult'] and 4 not in param: return f'{profile}_m{param[0]}_{param[1]}'
     if profile in ['mult'] and 4 in param:     return f'{profile}_m{param[0]}_{param[1]}_{param[2]}'
+    if profile in ['zs']:                      return f'{profile}'
     return f'{profile}_{param}'
 
 
@@ -145,9 +167,15 @@ def bin_points(incParams, bins):
     for prof in incParams:
         for param in incParams[prof]:
             
-            #> getting param min and max, and saving
-            _, pdict = default(prof, param)
-            points[param_folder(prof, param)] = np.linspace(pdict['min'], pdict['max'], bins).tolist()
+            #> getting param min and max
+            paramRanges, pdict = default(prof, param)
+            
+            #> bin points
+            if prof in ['zs']: p, _ = zs_points(paramRanges, pdict, bins)
+            else:              p    = np.linspace(pdict['min'], pdict['max'], bins)
+            
+            #> saving
+            points[param_folder(prof, param)] = np.asarray(p).tolist()
             
     return points
 
@@ -208,7 +236,7 @@ def write_redraws(outFolder, rows):
 ================================== """
 
 #> runs one bin of one param, returns its redraws row
-def inc_bin(prof, param, i, p, outFolder, kwargs):
+def inc_bin(prof, param, i, p, pix_arc, outFolder, kwargs):
     
     #> declarations
     seed     = kwargs.get('seed', 42)                  # base seed (bin i uses seed + i)
@@ -223,7 +251,14 @@ def inc_bin(prof, param, i, p, outFolder, kwargs):
     if prof in ['mult'] and isinstance(param, list): param = param[1]
     
     #> changing value
-    paramRanges[key][0][param]['init'] = float(p)
+    if key in ['zs']: 
+        paramRanges[key] = float(p)
+        kwargs = kwargs | {'redshifts': (paramRanges['zl'], float(p))}
+    else:             
+        paramRanges[key][0][param]['init'] = float(p)
+    
+    #> pixel scale of this bin
+    if pix_arc is not None: kwargs = kwargs | {'pix_arc': pix_arc}
     
     #> lensing!
     out = generate.gen(paramRanges=paramRanges,
@@ -259,18 +294,33 @@ def inc(incParams, bins, fit=False, **kwargs):
     jobs = []
     for prof in incParams:
         for param in incParams[prof]:
-            _, pdict = default(prof, param)
-            points   = np.linspace(pdict['min'], pdict['max'], bins)
-            jobs    += [(prof, param, i, float(p)) for i, p in enumerate(points)]
-    
+            
+            #> getting default values
+            paramRanges, pdict = default(prof, param)
+            
+            #> source redshift
+            if prof in ['zs']:
+                points, ER_points = zs_points(paramRanges, pdict, bins)
+                pix_arcs = 0.5 * kwargs.get('nph', 50) / ER_points # pix/arcsec
+            
+            #> everything else
+            else:
+                points   = np.linspace(pdict['min'], pdict['max'], bins)
+                pix_arcs = [None] * bins
+            
+            #> one job per bin
+            for i, p in enumerate(points):
+                pix = pix_arcs[i]
+                if pix is not None: pix = float(pix)
+                jobs.append((prof, param, i, float(p), pix))
+        
     #> redraws per bin (job order)
     rows = [None] * len(jobs)
-    
     
     #>>># SERIAL #<<<#
     
     if nproc == 1:
-        for j, (prof, param, i, p) in enumerate(jobs):
+        for j, (prof, param, i, p, pix) in enumerate(jobs):
             
             #> print statements
             if i == 0:
@@ -278,7 +328,7 @@ def inc(incParams, bins, fit=False, **kwargs):
                 error.highlight(f'Working on: {outFolder}/{param_folder(prof, param)}')
             
             #> lensing + saving
-            rows[j] = inc_bin(prof, param, i, p, outFolder, kwargs)
+            rows[j] = inc_bin(prof, param, i, p, pix, outFolder, kwargs)
             
             #> redraws: ./data/<outFolder>/redraws.csv
             write_redraws(outFolder, rows[:j+1])
@@ -299,8 +349,8 @@ def inc(incParams, bins, fit=False, **kwargs):
     with ProcessPoolExecutor(max_workers=nproc) as pool:
         
         #> submitting (future --> job index)
-        futs = {pool.submit(inc_bin, prof, param, i, p, outFolder, kwargs): j
-                for j, (prof, param, i, p) in enumerate(jobs)}
+        futs = {pool.submit(inc_bin, prof, param, i, p, pix, outFolder, kwargs): j
+                for j, (prof, param, i, p, pix) in enumerate(jobs)}
         
         #> collecting as they finish
         for n, fut in enumerate(as_completed(futs)):
@@ -326,21 +376,39 @@ if __name__ == '__main__':
     nproc = int(sys.argv[sys.argv.index('--nproc') + 1]) if '--nproc' in sys.argv else 1
     
     #> outfolder (./data/<outFolder>/)
-    outFolder = '../../arrival_order/data/increment_2'
+    outFolder = '../../arrival_order/data/increment_4'
     
     #> declarations
     bins = 19
     numSource = 100000
     redshifts = (0.5, 2.0)
-    incParams = {'nfw':  ['axisrat', 'theta', 'x0', 'y0'], 
-                 'hern': ['axisrat'], 
-                 'both': ['axisrat'],
-                 'mult': [[1,  'norm'],
-                          [1, 'theta'], 
-                          [3,  'norm'], 
-                          [4,  'norm', 'boxy'],
-                          [4,  'norm', 'disky']], 
-                 'ex':   ['norm', 'theta']}
+    
+    #> increment_2 --> q=0.7
+    if False:
+        incParams = {'nfw':  ['axisrat', 'theta', 'x0', 'y0'], 
+                     'hern': ['axisrat'], 
+                     'both': ['axisrat'],
+                     'mult': [[1,  'norm'],
+                              [1, 'theta'], 
+                              [3,  'norm'], 
+                              [4,  'norm', 'boxy'],
+                              [4,  'norm', 'disky']], 
+                     'ex':   ['norm', 'theta']}
+        
+    #> increment_3 --> q=0.9
+    if False:
+        incParams = {'nfw':  ['axisrat', 'theta', 'x0', 'y0'], 
+                     'hern': ['axisrat'], 
+                     'mult': [[1,  'norm'],
+                              [1, 'theta'], 
+                              [3,  'norm'], 
+                              [4,  'norm', 'boxy'],
+                              [4,  'norm', 'disky']], 
+                     'ex':   ['norm', 'theta']}
+    
+    #> increment_2? idk 
+    if True:
+        incParams = {'zs': [[0.6, 5.0]]}
     
     #> kwargs
     kwargs = {'method': 'lpot',

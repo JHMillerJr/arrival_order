@@ -169,13 +169,13 @@ def write_stats(outFolder, rows):
 ================================== """
 
 #> writes the run settings to ./data/<outFolder>/run_info.json
-def write_run_info(outFolder, points, numReal, kwargs):
+def write_run_info(outFolder, points, numReal, numSave, kwargs):
     
     #> run info
     info = {'date':      datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
             'bins':      len(points),
             'numReal':   numReal,
-            'saved':     'realization 0 of each bin',
+            'saved':     f'realizations 0-{numSave - 1} of each bin',
             'seeds':     f"seed + bin*numReal + realization (seed = {kwargs.get('seed', 42)})",
             'incParams': {'subh': ['sigma_sub']},
             'points':    {FOLDER: np.asarray(points).tolist()},
@@ -194,7 +194,7 @@ def write_run_info(outFolder, points, numReal, kwargs):
 ================================== """
 
 #> lenses one realization of one bin, returns its stats row and redraws row
-def one_real(i, r, p, paramRanges, outFolder, nph_mass, numReal, kwargs):
+def one_real(i, r, p, paramRanges, outFolder, nph_mass, numReal, numSave, kwargs):
     
     #> declarations
     base_seed = kwargs.get('seed', 42)              # base seed
@@ -224,14 +224,15 @@ def one_real(i, r, p, paramRanges, outFolder, nph_mass, numReal, kwargs):
     if p == 0.: row['shmf'] = 0.0
     else:       row['shmf'] = radialprof.subhalo_mass_frac(out['bprofiles'][0], radius='ER', nph=nph_mass)['shmf']
     
-    #> only saving realization 0
-    if r != 0: return row, None
+    #> only saving the first numSave realizations
+    if r >= numSave: return row, None
     
-    #> saving: ./data/<outFolder>/subh_sigma_sub/<time>_<bin>/
+    #> saving: ./data/<outFolder>/subh_sigma_sub/<time>_<bin>_r<real>/
     saveDict = generate.getSaveDict(save_all=True)
-    generate.save(out, folder=f'{outFolder}/{FOLDER}', suffix=bin_suffix(i, p), paramRanges=pr, saveDict=saveDict)
+    suffix   = bin_suffix(i, p) + f'_r{r:02d}'
+    generate.save(out, folder=f'{outFolder}/{FOLDER}', suffix=suffix, paramRanges=pr, saveDict=saveDict)
     
-    return row, redraw_row(FOLDER, i, p, out['redraws'])
+    return row, out['redraws'][0]
 
 
 #> main increment function
@@ -240,6 +241,7 @@ def inc(points, numReal, **kwargs):
     #> unpacking kwargs
     nproc    = kwargs.pop('nproc', 1)                  # number of processes
     nph_mass = kwargs.pop('nph_mass', 50)              # shmf grid width
+    numSave  = kwargs.pop('numSave', 1)                # saved realizations per bin
     
     #> run folder inside ./data/
     outFolder = kwargs.pop('outFolder', '+unsorted')
@@ -251,7 +253,7 @@ def inc(points, numReal, **kwargs):
                }
     
     #> saving run info
-    write_run_info(outFolder, points, numReal, kwargs)
+    write_run_info(outFolder, points, numReal, numSave, kwargs)
     
     #> getting default values of main lens
     paramRanges = default()
@@ -267,9 +269,16 @@ def inc(points, numReal, **kwargs):
         #> one job per realization
         for r in range(nreal): jobs.append((i, r, float(p)))
     
-    #> stats per realization + redraws of the saved realization per bin
+    #> stats per realization + redraws of the saved realizations per bin
     rows    = []
     redraws = {}
+    
+    #> redraws rows
+    def red_rows():
+        out = []
+        for k in sorted(redraws):
+            out.append(redraw_row(FOLDER, k, points[k], redraws[k]))
+        return out
     
     
     #>>># SERIAL #<<<#
@@ -281,9 +290,9 @@ def inc(points, numReal, **kwargs):
             if r == 0: print(f'> sigma_sub = {p:.3f}')
             
             #> lensing + saving
-            row, red = one_real(i, r, p, paramRanges, outFolder, nph_mass, numReal, kwargs)
+            row, red = one_real(i, r, p, paramRanges, outFolder, nph_mass, numReal, numSave, kwargs)
             rows.append(row)
-            if red is not None: redraws[i] = red
+            if red is not None: redraws.setdefault(i, []).append(red)
             
             #> last realization of the bin
             if p == 0.: last = 0
@@ -291,9 +300,8 @@ def inc(points, numReal, **kwargs):
             
             #> stats + redraws
             if r == last:
-                red_rows = [redraws[k] for k in sorted(redraws)]
                 write_stats(outFolder, rows)
-                write_redraws(outFolder, red_rows)
+                write_redraws(outFolder, red_rows())
         
         return
     
@@ -312,19 +320,18 @@ def inc(points, numReal, **kwargs):
         #> submitting
         futs = []
         for i, r, p in jobs:
-            futs.append(pool.submit(one_real, i, r, p, paramRanges, outFolder, nph_mass, numReal, kwargs))
+            futs.append(pool.submit(one_real, i, r, p, paramRanges, outFolder, nph_mass, numReal, numSave, kwargs))
         
         #> collecting as they finish
         for n, fut in enumerate(as_completed(futs)):
             row, red = fut.result()
             rows.append(row)
-            if red is not None: redraws[row['bin']] = red
+            if red is not None: redraws.setdefault(row['bin'], []).append(red)
             
             #> stats + redraws (every 50 realizations + at the end)
             if (n+1) % 50 == 0 or n+1 == len(jobs):
-                red_rows = [redraws[k] for k in sorted(redraws)]
                 write_stats(outFolder, rows)
-                write_redraws(outFolder, red_rows)
+                write_redraws(outFolder, red_rows())
                 print(f'> {n+1}/{len(jobs)} realizations done')
     
     return
@@ -346,8 +353,7 @@ if __name__ == '__main__':
     outFolder = '../../arrival_order/data/increment_sub'
     
     #> declarations
-    bins      = 19
-    points    = np.linspace(0.0, 0.5, bins)   # kpc^-2
+    points    = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5]
     numReal   = 100                           # realizations per bin
     numSource = 10000                         # sources per realization
     redshifts = (0.5, 2.0)
@@ -370,10 +376,11 @@ if __name__ == '__main__':
               'caus_area':   True,
               'config':      True,
               'nph_mass':    50,
+              'numSave':     5,
               'nproc':       nproc}
     
     #> incrementing
     inc(points, numReal, **kwargs)
 
     # end
-# thank
+# thankbvn 
