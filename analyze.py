@@ -10,6 +10,7 @@ import os
 import sys
 import glob
 import numpy as np
+import pandas as pd
 import matplotlib.pyplot as plt
 
 #> adding opus path
@@ -116,10 +117,11 @@ def read(**kwargs):
 """ #> CONFIGURATIONS ================
 ================================== """
 
-#> every bin folder of one incremented param (sorted = save order = bin order, as in parse.load_folders)
+#> every bin folder of one incremented param (bin order, as in parse.load_folders)
 def bin_dirs(outFolder, folder):
     path = os.path.join(run_dir(outFolder), folder)
-    return sorted(d for d in glob.glob(os.path.join(path, '*')) if os.path.isdir(d))
+    dirs = [d for d in glob.glob(os.path.join(path, '*')) if os.path.isdir(d)]
+    return sorted(dirs, key=lambda d: (parse.bin_index(d), os.path.basename(d)))
 
 
 #> config file of one bin folder: <bin>/<bin>_config.npy (same naming as generate.save())
@@ -175,9 +177,9 @@ def rescale(x, xmin=None, xmax=None):
     x = np.array(x)
     
     #> getting range
-    if xmin is None: xmin = x.min()
-    if xmax is None: xmax = x.max()
-    return (x - x.min()) / (x.max() - x.min())
+    if xmin is None: xmin = x[0]
+    if xmax is None: xmax = x[-1]
+    return (x - xmin) / (xmax - xmin)
 
 #> number of quads whose morph order matches the fermat order, per bin
 def count_match(b_data):
@@ -260,7 +262,7 @@ def order_match(run, folder, b_data):
     return
 
 #> order_match vs. inc param value, every param overplotted on one axis
-def order_match_all(run, data):
+def order_match_all(run, data, skips, outFolder):
     
     #> setting style
     plot.setStyle()
@@ -269,26 +271,39 @@ def order_match_all(run, data):
     fig, ax = plt.subplots(1,1,figsize=(7,6))
     
     #> labels
-    plot.styleAx(ax, xlabel='(p - min) / (max - min)', ylabel='% Order Mismatch')
+    plot.styleAx(ax, xlabel='(p - min) / (max - min)', 
+                     ylabel='% Order Mismatch',
+                     title =r'$\mathbf{q_\bullet=q_\star=}$' + f'{outFolder[-3:]}')
     
     #> iterating through each param
     ax.axhline(0, c='k', ls=':')
+    counter = 0
     for i, (folder, b_data) in enumerate(data.items()):
+        
+        #> skipping empty
+        if len(b_data) == 0: continue
+        if folder in skips: continue
         
         #> rescaled bin values + match fraction
         x = rescale(run['info']['points'][folder])
         y = (1 - np.array(count_match(b_data)) / np.array(count_quads(b_data))) * 100
         
         #> plotting
-        ax.plot(x, y, marker='o', ms=4, c=plt.cm.tab20(i), label=labels(folder)) # tab20: no repeated colors
+        if folder in ['nfw_theta']:
+            ax.plot(x, y, marker='o', ms=6, lw=2, c='k', label=labels(folder)) # tab20: no repeated colors
+        else:
+            ax.plot(x, y, marker='o', ms=6, lw=2, c=plt.cm.tab20(counter), label=labels(folder)) # tab20: no repeated colors
+            counter += 1
+            if folder in ['mult_m3_norm']: counter += 1
     
     #> limits, legend
-    ax.set_ylim(-0.5, 10)
+    ax.set_ylim(-0.1, 10)
+    ax.set_xlim(0, 1.0)
     plot.ticks(ax, xnum=6, ynum=6, method='max')
-    ax.legend(ncols=5, fontsize=11.8)
+    ax.legend(ncols=5, fontsize=11.8, loc='upper center')#, bbox_to_anchor=(0.3, 0.8))
     
     #> plotting, saving, etc.
-    plot.finish(fig, outFile='increment_mismatch_q0.9', loc='../arrival_order/figures/mismatch/')
+    plot.finish(fig, outFile=f'increment_mismatch_{outFolder[-4:]}', loc='../arrival_order/figures/')
     
     return
 
@@ -414,6 +429,61 @@ def fsq2D(run, folder, b_data):
     
     return
 
+""" #> SUBHALOS ======================
+================================== """
+
+#> subhalo plot
+def subhalo_match_all():
+    
+    #> loading subhalo data folder
+    folder = '../arrival_order/data/increment_sub/'
+    file   = 'quad_stats_mean.csv'
+    
+    #> loading outfiles
+    df = pd.read_csv(folder + file)
+    
+    #> setting style
+    plot.setStyle()
+    
+    #> initializing plot
+    fig, ax = plt.subplots(1,1,figsize=(7,6))
+    
+    #> labels
+    plot.styleAx(ax, xlabel=r'$\mathbf{\Sigma_{sub}}$', 
+                     ylabel='% Order Mismatch',
+                     title='Subhalos')
+    
+    #> bin values + mismatch fraction
+    x   = np.array(df['value'])              # sigma_sub
+    y   = np.array(df['f_mm_mean']) * 100    # %
+    err = np.array(df['f_mm_std'])  * 100    # %
+
+    #> sigma band greys (darkest inside)
+    greys = {1: '0.45',
+             2: '0.65',
+             3: '0.85'}
+
+    #> plotting!
+    ax.axhline(0, c='k', ls=':')
+    for n in [3, 2, 1]:
+        ax.fill_between(x, np.clip(y - n*err, 0, None), y + n*err,
+                        color=greys[n], lw=0, zorder=1, label=rf'${n}\sigma$')
+    ax.plot(x, y, marker='o', ms=7, c='k', zorder=2, lw=3)
+
+    #> limits, legend
+    ax.set_ylim(-0.1, 10)
+    ax.set_xlim(0.0, 0.5)
+    plot.ticks(ax, xnum=0.1, ynum=2, method='multiple')
+    handles, labs = ax.get_legend_handles_labels()
+    ax.legend(handles[::-1], labs[::-1], fontsize=12, loc='upper left')
+    
+    ax.annotate('100 realizations per', (0.64,0.85), xycoords='figure fraction', fontsize=10, fontweight='bold')
+    
+    #> plotting, saving, etc.
+    plot.finish(fig, outFile='increment_mismatch_sub', loc='../arrival_order/figures/')
+    
+    return
+
 
 """ #> MAIN ==========================
 ================================== """
@@ -431,6 +501,8 @@ if __name__ == '__main__':
     #> files to load
     keys = ['order_match', 'srcs']
     
+    skips = ['both_axisrat', 'nfw_axisrat', 'hern_axisrat']
+    
     #> iterating thru runs
     for outFolder in outFolders:
         
@@ -441,13 +513,16 @@ if __name__ == '__main__':
         for folder, b_data in data.items():
             
             # order_match(run, folder, b_data)            # num mismatch v param val
-            order_match_sources(run, folder, b_data, outFolder=outFolder)  # match v mismatch sources
+            # order_match_sources(run, folder, b_data, outFolder=outFolder)  # match v mismatch sources
             # fsq2D(run, folder, b_data)
             # src_prox(run, folder, b_data)
             # print(np.mean(b_data[7]['ER']))
+            pass
         
         #> every param together
-        # order_match_all(run, data)
+        order_match_all(run, data, skips, outFolder)
+        
+    subhalo_match_all()
 
     # end
 # thank

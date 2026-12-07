@@ -102,6 +102,7 @@ def default(profile, param, **kwargs):
     if profile in ['ex'] and param in ['norm']:
         paramRanges[profile][0]['norm']['min']  = 0.0
         paramRanges[profile][0]['norm']['max']  = 0.1
+        paramRanges[profile][0]['theta']['init']= 45.0
 
     return paramRanges, pdict
 
@@ -376,7 +377,7 @@ if __name__ == '__main__':
     nproc = int(sys.argv[sys.argv.index('--nproc') + 1]) if '--nproc' in sys.argv else 1
     
     #> outfolder (./data/<outFolder>/)
-    outFolder = '../../arrival_order/data/increment_4'
+    outFolder = '../../arrival_order/data/increment_gamma_q0.9'
     
     #> declarations
     bins = 19
@@ -407,8 +408,13 @@ if __name__ == '__main__':
                      'ex':   ['norm', 'theta']}
     
     #> increment_2? idk 
-    if True:
+    if False:
         incParams = {'zs': [[0.6, 5.0]]}
+        
+    #> increment_gamma_q0.7 & increment_gamma_q0.9
+    if False:
+        incParams = {'ex':   ['norm']}
+    
     
     #> kwargs
     kwargs = {'method': 'lpot',
