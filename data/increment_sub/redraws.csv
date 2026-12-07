@@ -1,0 +1,7 @@
+param,bin,value,nims_3,nims_4,nims_6,nims_7,left
+subh_sigma_sub,0,0.0,13,2,0,0,0
+subh_sigma_sub,1,0.1,35,25,0,0,0
+subh_sigma_sub,2,0.2,28,14,1,0,0
+subh_sigma_sub,3,0.3,34,33,3,0,0
+subh_sigma_sub,4,0.4,26,32,3,0,0
+subh_sigma_sub,5,0.5,28,42,4,1,0

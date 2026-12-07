@@ -289,7 +289,7 @@ if __name__ == '__main__':
     #> plotting
     key1 = 'dt2_t12'
     key2 = 'dt2_t34'
-    # plot_mm(mockFile, key1, key2)
+    plot_mm(mockFile, key1, key2)
     
     # end
 # thank

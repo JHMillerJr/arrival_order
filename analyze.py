@@ -21,7 +21,7 @@ import generate
 import modules.parse as parse
 
 #> declarations
-outFolder = '../../arrival_order/data/increment_2' # increment data
+outFolder = '../../arrival_order/data/increment_q0.9' # increment data
 
 
 """ #> PARAMS ========================
@@ -88,8 +88,8 @@ def load_run(outFolder):
     return parse.load(run_dir(outFolder))
 
 #> loads every bin of every incremented param
-def load_param(outFolder, folder):
-    return parse.load_folders(os.path.join(run_dir(outFolder), folder))
+def load_param(outFolder, folder, keys=None):
+    return parse.load_folders(os.path.join(run_dir(outFolder), folder), keys=keys)
 
 #> loads the whole increment.py run
 def read(**kwargs):
@@ -97,6 +97,7 @@ def read(**kwargs):
     #> kwargs
     outFolder = kwargs.get('outFolder', globals()['outFolder'])  # run folder (inside generate.dataDir)
     folders   = kwargs.get('folders', None)                      # only these params (e.g., ['both_axisrat'], default: every param)
+    keys      = kwargs.get('keys', None)                         # only these files (default: every file)
 
     #> run info + redraws
     run = load_run(outFolder)
@@ -107,7 +108,7 @@ def read(**kwargs):
     if len(missing) > 0: raise ValueError(f'{missing} not in run, options: {list(run["info"]["points"])}')
 
     #> every requested param: {folder: [bin 0, bin 1, ...]}
-    data = {folder: load_param(outFolder, folder) for folder in folders}
+    data = {folder: load_param(outFolder, folder, keys=keys) for folder in folders}
 
     return run, data
 
@@ -287,12 +288,19 @@ def order_match_all(run, data):
     ax.legend(ncols=5, fontsize=11.8)
     
     #> plotting, saving, etc.
-    plot.finish(fig, outFile='increment_mismatch_2', loc='../arrival_order/figures/mismatch/')
+    plot.finish(fig, outFile='increment_mismatch_q0.9', loc='../arrival_order/figures/mismatch/')
     
     return
 
 #> printing mismatch sources
-def order_match_sources(run, folder, b_data):
+def order_match_sources(run, folder, b_data, **kwargs):
+    
+    #> unpacking kwargs
+    outFolder = kwargs.get('outFolder', globals()['outFolder'])  # run folder
+    
+    #> output folder
+    loc = f'../arrival_order/figures/mismatch/{os.path.basename(outFolder)}/{folder}/sources/'
+    os.makedirs(loc, exist_ok=True)
     
     #> setting style
     plot.setStyle()
@@ -322,8 +330,7 @@ def order_match_sources(run, folder, b_data):
         ax.scatter([], [], c='0.8', label='m')
         ax.scatter([], [], c='r', label='mm')
         ax.legend(fontsize=12)
-        #plot.finish(fig, outFile=f'{folder}_srcs_bin{str(i).zfill(2)}_{val:.4g}', 
-        #                 loc=f'../arrival_order/figures/mismatch/')
+        plot.finish(fig, outFile=f'{folder}_srcs_bin{str(i).zfill(2)}_{val:.4g}', loc=loc)
     
     return
 
@@ -417,21 +424,30 @@ if __name__ == '__main__':
     #> name
     print('> '+os.path.basename(__file__))
 
-    #> loading
-    run, data = read(outFolder=outFolder)#, folders=['mult_m4_norm_boxy'])
-
-    #> iterating thru folders (i.e., incParams)
-    for folder, b_data in data.items():
+    #> runs
+    outFolders = ['../../arrival_order/data/increment_q0.7',
+                  '../../arrival_order/data/increment_q0.9']
+    
+    #> files to load
+    keys = ['order_match', 'srcs']
+    
+    #> iterating thru runs
+    for outFolder in outFolders:
         
-        # order_match(run, folder, b_data)            # num mismatch v param val
-        # order_match_sources(run, folder, b_data)  # match v mismatch sources
-        # fsq2D(run, folder, b_data)
-        # src_prox(run, folder, b_data)
-        # print(np.mean(b_data[7]['ER']))
-        pass
-
-    #> every param together
-    order_match_all(run, data)
+        #> loading
+        run, data = read(outFolder=outFolder, keys=keys)#, folders=['mult_m4_norm_boxy'])
+        
+        #> iterating thru folders (i.e., incParams)
+        for folder, b_data in data.items():
+            
+            # order_match(run, folder, b_data)            # num mismatch v param val
+            order_match_sources(run, folder, b_data, outFolder=outFolder)  # match v mismatch sources
+            # fsq2D(run, folder, b_data)
+            # src_prox(run, folder, b_data)
+            # print(np.mean(b_data[7]['ER']))
+        
+        #> every param together
+        # order_match_all(run, data)
 
     # end
 # thank
