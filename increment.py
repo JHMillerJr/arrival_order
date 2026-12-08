@@ -48,6 +48,7 @@ def default(profile, param, **kwargs):
         if len(param) > 2: shape = param[2]
         param = param[1]
     elif profile in ['ex']: ex = True
+    elif profile in ['zs']: mult = [4]  # for m's
         
     #> getting galProfs
     galProf = generate.galProfiles(nfw=True, hern=True, mult=mult, ex=ex)
@@ -103,6 +104,37 @@ def default(profile, param, **kwargs):
         paramRanges[profile][0]['norm']['min']  = 0.0
         paramRanges[profile][0]['norm']['max']  = 0.1
         paramRanges[profile][0]['theta']['init']= 45.0
+        
+    if profile in ['zs']:
+        
+        import cosmology
+        
+        #> gamma0.05_tg45
+        # paramRanges['ex'][0]['add']           = True
+        # paramRanges['ex'][0]['norm']['init']  = 0.05
+        # paramRanges['ex'][0]['theta']['init'] = 45.0
+        
+        #> m10.05 (make sure to add m1 above!)
+        # paramRanges['mult'][0]['add']           = True
+        # paramRanges['mult'][0]['norm']['init']  = 0.05
+        
+        #> xg0.5kpc
+        # paramRanges['nfw'][0]['x0']['init'] = cosmology.kpc_to_arcsec(0.5, paramRanges['zl']) # arcsec
+        
+        #> yg0.5kpc
+        # paramRanges['nfw'][0]['y0']['init'] = cosmology.kpc_to_arcsec(0.5, paramRanges['zl']) # arcsec
+        
+        #> m30.05
+        # paramRanges['mult'][0]['add']           = True
+        # paramRanges['mult'][0]['norm']['init']  = 0.05
+        
+        #> m4disky0.05
+        # paramRanges['mult'][0]['add']           = True
+        # paramRanges['mult'][0]['norm']['init']  = 0.05
+        
+        #> m4boxy0.05
+        paramRanges['mult'][0]['add']           = True
+        paramRanges['mult'][0]['norm']['init']  = -0.05
 
     return paramRanges, pdict
 
@@ -377,7 +409,7 @@ if __name__ == '__main__':
     nproc = int(sys.argv[sys.argv.index('--nproc') + 1]) if '--nproc' in sys.argv else 1
     
     #> outfolder (./data/<outFolder>/)
-    outFolder = '../../arrival_order/data/increment_gamma_q0.9'
+    outFolder = '../../arrival_order/data/increment_zs_m4boxy0.05'
     
     #> declarations
     bins = 19
@@ -408,7 +440,7 @@ if __name__ == '__main__':
                      'ex':   ['norm', 'theta']}
     
     #> increment_2? idk 
-    if False:
+    if True:
         incParams = {'zs': [[0.6, 5.0]]}
         
     #> increment_gamma_q0.7 & increment_gamma_q0.9

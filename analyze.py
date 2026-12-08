@@ -24,6 +24,16 @@ import modules.parse as parse
 #> declarations
 outFolder = '../../arrival_order/data/increment_q0.9' # increment data
 
+#> zs runs (label: (run folder, param folder))
+ZS_RUNS = {'none':                                     ('../../arrival_order/data/',    'zs_none'),
+           r'$\gamma=0.05,\ \theta_\gamma=45^\circ$':  ('../../arrival_order/data/zs/', 'increment_zs_g0.05_tg45'),
+           r'$a_1=0.05$':                              ('../../arrival_order/data/zs/', 'increment_zs_m10.05'),
+           r'$a_3=0.05$':                              ('../../arrival_order/data/zs/', 'increment_zs_m30.05'),
+           r'$a_4^+=0.05$':                            ('../../arrival_order/data/zs/', 'increment_zs_m4disky0.05'),
+           r'$a_4^-=0.05$':                            ('../../arrival_order/data/zs/', 'increment_zs_m4boxy0.05'),
+           r'$x_{0,\bullet}=0.5$ kpc':                 ('../../arrival_order/data/zs/', 'increment_zs_xg0.5kpc'),
+           r'$y_{0,\bullet}=0.5$ kpc':                 ('../../arrival_order/data/zs/', 'increment_zs_yg0.5kpc')}
+
 
 """ #> PARAMS ========================
 ================================== """
@@ -429,6 +439,105 @@ def fsq2D(run, folder, b_data):
     
     return
 
+""" #> REDSHIFT (ER) =================
+================================== """
+
+#> plotting mismatch vs. ER
+def mm_ER():
+    
+    #> loading zs data folder
+    folder = '../../arrival_order/data/'
+    b_data = load_param(outFolder=folder, folder='zs', keys=['order_match', 'ER'])
+    
+    #> setting style
+    plot.setStyle()
+    
+    #> initializing plot
+    fig, ax = plt.subplots(1,1,figsize=(7,6))
+    
+    #> labels
+    plot.styleAx(ax, xlabel=r'$\mathbf{\theta_E}$ [arcsec]', 
+                     ylabel='% Order Mismatch',
+                     title=r'$\mathbf{z_s}$ increment')
+
+    #> einstein radius + match fraction
+    x = [ np.mean(d['ER'][:,1]) for d in b_data ]                                    # arcsec
+    y = (1 - np.array(count_match(b_data)) / np.array(count_quads(b_data))) * 100    # %
+
+    #> plotting!
+    ax.axhline(0, c='k', ls=':')
+    ax.plot(x, y, marker='o', ms=7, c='k', zorder=2, lw=3)
+
+    #> limits
+    ax.set_ylim(-0.1, 10)
+    ax.set_xlim(0.0, 1.3)
+    plot.ticks(ax, xnum=0.2, ynum=2, method='multiple')
+    
+    #> plotting, saving, etc.
+    plot.finish(fig, outFile='increment_mismatch_ER', loc='../arrival_order/figures/')
+    
+    return
+
+#> plotting mismatch vs. ER, every zs run overplotted on one axis
+def mm_ER_all(runs):
+    
+    #> setting style
+    plot.setStyle()
+    
+    #> initializing plot
+    fig, ax = plt.subplots(1,1,figsize=(7,6))
+    
+    #> labels
+    plot.styleAx(ax, xlabel=r'$\mathbf{\theta_E}$ [arcsec]', 
+                     ylabel='% Order Mismatch',
+                     title=r'$\mathbf{z_s}$ increment')
+    
+    #> iterating through each run
+    ax.axhline(0, c='k', ls=':')
+    x_all, zs, ER = [], None, None
+    for i, (label, (runFolder, folder)) in enumerate(runs.items()):
+        
+        #> skipping runs not done yet
+        if not os.path.isdir(os.path.join(run_dir(runFolder), folder)): print(f'> no data for {label}, skipping'); continue
+        
+        #> loading
+        b_data = load_param(runFolder, folder, keys=['order_match', 'ER'])
+        
+        #> einstein radius + match fraction
+        x = [ np.mean(d['ER'][:,1]) for d in b_data ]                                    # arcsec
+        y = (1 - np.array(count_match(b_data)) / np.array(count_quads(b_data))) * 100    # %
+        x_all += x
+        
+        #> zs <--> ER of the first run found (top axis)
+        if zs is None:
+            zs = load_run(os.path.join(runFolder, folder))['info']['points']['zs']
+            ER = x
+        
+        #> plotting
+        if i == 0: ax.plot(x, y, marker='o', ms=6, lw=2, c='k', label=label)
+        else:      ax.plot(x, y, marker='o', ms=6, lw=2, c=plt.cm.tab10(i-1), label=label)
+    
+    #> limits, legend
+    ax.set_ylim(bottom=-0.1)
+    ax.set_xlim(min(x_all), max(x_all))
+    plot.ticks(ax, xnum=7, ynum=6, method='max')
+    ax.legend(fontsize=11, loc='upper left')
+    
+    #> top axis: source redshift at its einstein radius
+    if zs is not None:
+        zs_ticks = [0.6, 0.7, 0.8, 1.0, 1.5, 2.0, 3.0, 5.0]
+        ax2 = ax.twiny()
+        ax2.set_xlim(ax.get_xlim())
+        ax2.set_xticks(np.interp(zs_ticks, zs, ER))
+        ax2.set_xticklabels([f'{z:g}' for z in zs_ticks])
+        # ax2.set_xlabel(r'$\mathbf{z_s}$')
+
+    #> plotting, saving, etc.
+    plot.finish(fig, outFile='increment_mismatch_ER_all', loc='../arrival_order/figures/')
+    
+    return
+
+
 """ #> SUBHALOS ======================
 ================================== """
 
@@ -520,9 +629,11 @@ if __name__ == '__main__':
             pass
         
         #> every param together
-        order_match_all(run, data, skips, outFolder)
+        # order_match_all(run, data, skips, outFolder)
         
     subhalo_match_all()
+    # mm_ER()
+    # mm_ER_all(ZS_RUNS)
 
     # end
 # thank

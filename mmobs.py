@@ -7,12 +7,18 @@
 
 #> standard imports
 import os
+import sys
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 
+#> adding opus path
+sys.path.insert(0, '../arrival_order/')
+
 #> modules
 import plot
+import load
+import analyze
 from modules.units import u; u=u()
 
 #> keys
@@ -94,6 +100,7 @@ def getCriteria(df):
     #> fold / cusp
     df['dt2_t12'] = (df['t12'] - 2 * df['t23'])
     df['dt2_t34'] = (df['t34'] - 2 * df['t23'])
+    df['dt2_max'] = np.maximum(df['dt2_t12'], df['dt2_t34'])
     
     return df
 
@@ -263,9 +270,20 @@ def plot_mm(mockFile, key1, key2, **kwargs):
     ax.scatter(df[~mm_mask][key1], df[~mm_mask][key2], c='k', s=10, marker='.', alpha=0.01)
     ax.scatter(df[mm_mask][key1], df[mm_mask][key2], c='r', s=10, alpha=1.0)
     
-    # ax.set_ylim(-5, 1)
+    # ax.set_ylim(-5, 3)
+    
+    print(mockFile)
+    # plot.finish(fig, outFile=f'mmobs_mockFile', loc='../arrival_order/figures/')
     
     return
+
+#> plot mm for all
+def plot_mm_all(dataDir, key1, key2, **kwargs):
+    
+    #> loading run info
+    run = load.load_run(dataDir)
+    
+    
 
 
 """ #> MAIN FUNCTION =================
@@ -280,7 +298,7 @@ if __name__ == '__main__':
     #> files
     dataDir = '../arrival_order/data/increment_q0.7/'
     name    = 'nfw_x0/26112916513704_bin18_0.08105'
-    #name    = 'nfw_y0/26112916542709_bin18_0.08105'
+    name    = 'nfw_y0/26112916542709_bin18_0.08105'
     mockFile = dataDir + name
     
     #> measuring lens obs of mock mm
@@ -290,6 +308,8 @@ if __name__ == '__main__':
     key1 = 'dt2_t12'
     key2 = 'dt2_t34'
     plot_mm(mockFile, key1, key2)
+    
+    plot_mm_all(dataDir, key1, key2)
     
     # end
 # thank
